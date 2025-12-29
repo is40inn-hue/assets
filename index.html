@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Sled Runner</title>
+  <style>
+    :root{ --fg:#535353; --bg:#f7f7f7; }
+    html,body{
+      height:100%; margin:0; background:var(--bg);
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif; color:var(--fg);
+      overscroll-behavior:none;
+      touch-action:none;
+    }
+    body{ display:flex; align-items:stretch; justify-content:center; }
+
+    .app{
+      width:100%;
+      max-width:980px;
+      display:flex;
+      flex-direction:column;
+      position:relative;
+      padding: calc(10px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom)) 12px;
+      box-sizing:border-box;
+    }
+
+    .hud{
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:10px;
+      font: 15px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      user-select:none;
+      pointer-events:none;
+    }
+    .hud .left, .hud .right{ display:flex; align-items:center; gap:10px; white-space:nowrap; }
+    .hudIcon{
+      width:18px; height:18px; object-fit:contain; image-rendering:pixelated;
+      transform: translateY(1px);
+    }
+
+    .stage{
+      position:relative;
+      flex:1;
+      min-height: 320px;
+      margin-top:10px;
+      margin-bottom:10px;
+      border-radius:16px;
+      overflow:hidden;
+      background:var(--bg);
+    }
+    canvas{
+      width:100%;
+      height:100%;
+      display:block;
+      image-rendering:pixelated;
+      image-rendering:crisp-edges;
+      touch-action:none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .controls{
+      display:flex;
+      gap:10px;
+      align-items:center;
+      justify-content:space-between;
+      user-select:none;
+    }
+    .tip{
+      font-size:12px;
+      opacity:.75;
+      line-height:1.2;
+    }
+    .btns{ display:flex; gap:10px; margin-left:auto; }
+    button{
+      border:0;
+      border-radius:14px;
+      padding:12px 14px;
+      font-weight:700;
+      cursor:pointer;
+      touch-action:manipulation;
+      font-size:14px;
+    }
+    .btnJump{ background:#111; color:#fff; min-width:130px; }
+    .btnGhost{ background:rgba(0,0,0,.08); color:#111; }
+
+    /* Hook overlay */
+    .overlay{
+      position:absolute; inset:0;
+      display:none;
+      align-items:center; justify-content:center;
+      background:rgba(0,0,0,.25);
+      z-index:20;
+    }
+    .card{
+      width:min(560px,92vw);
+      background:#fff;
+      border-radius:16px;
+      box-shadow:0 10px 30px rgba(0,0,0,.15);
+      overflow:hidden;
+      border:1px solid rgba(0,0,0,.08);
+      opacity:0;
+      transform: translateY(18px) scale(.92);
+      transition: opacity 520ms ease, transform 520ms cubic-bezier(.2,.9,.2,1);
+    }
+    .overlay.show .card{
+      opacity:1;
+      transform: translateY(0) scale(1);
+    }
+    .banner{ width:100%; height:140px; background:linear-gradient(135deg, rgba(0,0,0,.06), rgba(0,0,0,.02)); }
+    .banner img{ width:100%; height:100%; object-fit:cover; display:block; }
+    .content{ padding:16px 16px 14px; }
+    .title{ font-weight:800; font-size:18px; margin:0 0 8px; }
+    .stats{ display:flex; gap:12px; flex-wrap:wrap; margin:10px 0 14px; }
+    .pill{
+      padding:8px 10px;
+      border-radius:999px;
+      background:rgba(0,0,0,.06);
+      font: 14px ui-monospace, monospace;
+    }
+    .actions{ display:flex; gap:10px; justify-content:flex-end; padding:0 16px 16px; }
+    .btnPrimary{ background:#111; color:#fff; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="hud">
+      <div class="left">
+        <img id="iconGift" class="hudIcon" alt="gift"/>
+        <span><span id="giftCount">0</span></span>
+        <span>·</span>
+        <img id="iconSlope" class="hudIcon" alt="slope"/>
+        <span><span id="slopeDeg">30</span>°</span>
+      </div>
+      <div class="right">
+        <span>HI <span id="hiScore">00000</span></span>
+        <span><span id="distScore">00000</span></span>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <canvas id="game"></canvas>
+    </div>
+
+    <div class="controls">
+      <div class="tip">Тап по экрану или кнопка — прыжок. Рестарт после падения.</div>
+      <div class="btns">
+        <button class="btnGhost" id="restartBtn">Рестарт</button>
+        <button class="btnJump" id="jumpBtn">ПРЫЖОК</button>
+      </div>
+    </div>
+
+    <div class="overlay" id="overlay">
+      <div class="card">
+        <div class="banner"><img id="bannerImg" alt="banner"/></div>
+        <div class="content">
+          <p class="title">Результат спуска</p>
+          <div class="stats">
+            <div class="pill">Дистанция: <span id="resDist">0</span></div>
+            <div class="pill">Подарки: <span id="resGifts">0</span></div>
+          </div>
+          <div style="font-size:13px;opacity:.8;">«Оплатить улыбкой» — заглушка.</div>
+        </div>
+        <div class="actions">
+          <button class="btnGhost" id="payBtn">Оплатить улыбкой</button>
+          <button class="btnPrimary" id="restartBtn2">Рестарт</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ---------- ASSETS (ABSOLUTE PATHS for Netlify) ----------
+  const ASSETS = {
+    player_run1: "/assets/player_run1.png",
+    player_run2: "/assets/player_run2.png",
+    player_jump: "/assets/player_jump.png",
+    obstacle1: "/assets/obstacle1.png",
+    obstacle2: "/assets/obstacle2.png",
+    gift1: "/assets/gift1.png",
+    gift2: "/assets/gift2.png",
+    ramp1: "/assets/ramp1.png",
+    banner: "/assets/banner.png",
+    icon_gift: "/assets/icon_gift.png",
+    icon_slope: "/assets/icon_slope.png",
+  };
+  const AUTO_SIZE_FROM_PNG = true;
+
+  // ---------- UI ----------
+  const iconGift = document.getElementById("iconGift");
+  const iconSlope = document.getElementById("iconSlope");
+  const giftCountEl = document.getElementById("giftCount");
+  const slopeDegEl  = document.getElementById("slopeDeg");
+  const hiScoreEl   = document.getElementById("hiScore");
+  const distScoreEl = document.getElementById("distScore");
+
+  const overlay = document.getElementById("overlay");
+  const bannerImg = document.getElementById("bannerImg");
+  const resDist = document.getElementById("resDist");
+  const resGifts = document.getElementById("resGifts");
+
+  const restartBtn = document.getElementById("restartBtn");
+  const restartBtn2 = document.getElementById("restartBtn2");
+  const jumpBtn = document.getElementById("jumpBtn");
+  const payBtn = document.getElementById("payBtn");
+
+  // ---------- Canvas DPR resize ----------
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d", { alpha:false });
+  ctx.imageSmoothingEnabled = false;
+
+  function resizeCanvas(){
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0); // draw in CSS pixels
+  }
+  new ResizeObserver(resizeCanvas).observe(document.getElementById("stage"));
+  window.addEventListener("orientationchange", () => setTimeout(resizeCanvas, 150));
+
+  // ---------- Safari-safe asset loader: fetch -> blob -> Image() ----------
+  const IMG = {}; // key -> {ok,img}
+  async function fetchToImage(url){
+    const res = await fetch(url, { cache:"force-cache" });
+    if(!res.ok) return { ok:false };
+    const ct = (res.headers.get("content-type")||"").toLowerCase();
+    if(!ct.startsWith("image/")) return { ok:false }; // prevents HTML-as-image
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    const ok = await new Promise((resolve)=>{ img.onload=()=>resolve(true); img.onerror=()=>resolve(false); img.src=blobUrl; });
+    if(!ok){ URL.revokeObjectURL(blobUrl); return { ok:false }; }
+    // keep blobUrl; image uses it. (If you want, revoke on unload.)
+    return { ok:true, img };
+  }
+
+  async function loadAllAssets(){
+    await Promise.all(Object.entries(ASSETS).map(async ([k,url])=>{
+      // try with bust too (Safari cache weirdness)
+      const r1 = await fetchToImage(url);
+      if(r1.ok){ IMG[k]=r1; return; }
+      const r2 = await fetchToImage(url + `?v=${Date.now()}`);
+      IMG[k] = r2.ok ? r2 : { ok:false, img:null };
+    }));
+
+    if(IMG.banner?.ok) bannerImg.src = IMG.banner.img.src;
+    if(IMG.icon_gift?.ok) iconGift.src = IMG.icon_gift.img.src; else iconGift.style.display="none";
+    if(IMG.icon_slope?.ok) iconSlope.src = IMG.icon_slope.img.src; else iconSlope.style.display="none";
+
+    applyAutoSizes();
+  }
+
+  // ---------- GAME TUNING ----------
+  const FG = getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || "#535353";
+  const BG = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || "#f7f7f7";
+
+  const SLOPE_START_DEG = 30;
+  const SLOPE_MAX_DEG = 40;
+  const SLOPE_GROW_PER_DIST = 0.0022;
+  const SLOPE_VISUAL_SCALE = 0.18;
+  const GROUND_BASE_Y = 240; // будет адаптироваться под высоту canvas ниже
+
+  const EASY_MS = 15000;
+  const EASY_SPEED_MUL = 0.78;
+  const EASY_SPAWN_MUL = 1.65;
+  const EASY_GIFT_BONUS = 0.12;
+  const EASY_RAMP_PENALTY = 0.10;
+  const EASY_OBST_PENALTY = 0.14;
+
+  const GRAVITY = 0.54;
+  const JUMP_V = -15.0;
+
+  const BASE_SPEED = 5.6;
+  const SPEED_INC = 0.00095;
+  const MAX_SPEED = 13.5;
+
+  const SPAWN_MIN = 560;
+  const SPAWN_MAX = 1160;
+  const GIFT_SPAWN_CHANCE = 0.22;
+  const RAMP_SPAWN_CHANCE = 0.16;
+
+  const RAMP_JUMP_V = -20.2;
+  const RAMP_AIR_SPEED_MUL = 1.35;
+  const RAMP_BOOST_MS = 680;
+
+  const FALLBACK = {
+    player:{w:132,h:141}, obstacle:{w:108,h:144}, gift:{w:90,h:90}, ramp:{w:144,h:66}
+  };
+
+  const SNOW_MAX = 240;
+  const SNOW_SPAWN_RATE = 1.15;
+  const HOOK_CARD_DELAY_MS = 900;
+
+  // ---------- STATE ----------
+  let wantJump=false;
+
+  const state = {
+    running:false, dead:false,
+    last:performance.now(),
+    timeMs:0,
+    speed:BASE_SPEED,
+    dist:0,
+    gifts:0,
+    hi:Number(localStorage.getItem("runner_hi")||0),
+    nextSpawn: rand(SPAWN_MIN, SPAWN_MAX),
+    entities: [],
+    slopeDeg: SLOPE_START_DEG,
+    snow:[]
+  };
+
+  const player = {
+    x:120, y:0,
+    w:FALLBACK.player.w, h:FALLBACK.player.h,
+    vy:0, onGround:true,
+    animT:0, runFrame:0,
+    boostT:0
+  };
+
+  function slopeRad(){ return state.slopeDeg*Math.PI/180; }
+  function W(){ return canvas.getBoundingClientRect().width; }
+  function H(){ return canvas.getBoundingClientRect().height; }
+
+  function groundBaseY(){
+    // базовая линия земли зависит от высоты (чтобы на телефонах было красиво)
+    return Math.max(160, H()*0.68);
+  }
+  function groundAt(x){
+    return groundBaseY() + Math.tan(slopeRad())*(x*SLOPE_VISUAL_SCALE);
+  }
+
+  function pad5(n){ return String(n).padStart(5,"0"); }
+  function clamp(v,a,b){ return Math.max(a, Math.min(b,v)); }
+  function rand(a,b){ return a + Math.random()*(b-a); }
+
+  function syncHUD(){
+    giftCountEl.textContent = String(state.gifts);
+    distScoreEl.textContent = pad5(Math.floor(state.dist));
+    hiScoreEl.textContent = pad5(Math.floor(state.hi));
+    slopeDegEl.textContent = String(Math.round(state.slopeDeg));
+  }
+
+  function applyAutoSizes(){
+    if(!AUTO_SIZE_FROM_PNG) return;
+    const pr1 = IMG.player_run1?.img;
+    if(pr1){
+      player.w = pr1.naturalWidth || player.w;
+      player.h = pr1.naturalHeight || player.h;
+      player.y = groundAt(player.x) - player.h;
+    }
+  }
+
+  function entitySizeFor(kind, key){
+    const img = IMG[key]?.img;
+    if(AUTO_SIZE_FROM_PNG && IMG[key]?.ok && img){
+      const iw = img.naturalWidth || 0, ih = img.naturalHeight || 0;
+      if(iw>0 && ih>0) return { w:iw, h:ih };
+    }
+    if(kind==="obstacle") return { ...FALLBACK.obstacle };
+    if(kind==="gift") return { ...FALLBACK.gift };
+    if(kind==="ramp") return { ...FALLBACK.ramp };
+    return { w:40, h:40 };
+  }
+
+  function reset(){
+    state.running=false; state.dead=false;
+    state.last=performance.now();
+    state.timeMs=0;
+    state.speed=BASE_SPEED;
+    state.dist=0;
+    state.gifts=0;
+    state.nextSpawn=rand(SPAWN_MIN, SPAWN_MAX);
+    state.entities=[];
+    state.slopeDeg=SLOPE_START_DEG;
+    state.snow=[];
+
+    player.vy=0; player.onGround=true;
+    player.animT=0; player.runFrame=0; player.boostT=0;
+    applyAutoSizes();
+    player.y = groundAt(player.x) - player.h;
+
+    overlay.classList.remove("show");
+    overlay.style.display="none";
+    syncHUD();
+  }
+
+  function start(){ if(!state.running && !state.dead) state.running=true; }
+
+  function runHookAnimation(){
+    setTimeout(() => {
+      overlay.style.display="flex";
+      requestAnimationFrame(()=> overlay.classList.add("show"));
+    }, HOOK_CARD_DELAY_MS);
+  }
+
+  function gameOver(){
+    if(state.dead) return;
+    state.dead=true; state.running=false;
+
+    if(state.dist > state.hi){
+      state.hi = Math.floor(state.dist);
+      localStorage.setItem("runner_hi", String(state.hi));
+    }
+    resDist.textContent = String(Math.floor(state.dist));
+    resGifts.textContent = String(state.gifts);
+    syncHUD();
+    runHookAnimation();
+  }
+
+  function spawn(){
+    const easy = state.timeMs < EASY_MS;
+    const giftChance = clamp(GIFT_SPAWN_CHANCE + (easy ? EASY_GIFT_BONUS : 0), 0, 0.65);
+    const rampChance = clamp(RAMP_SPAWN_CHANCE - (easy ? EASY_RAMP_PENALTY : 0), 0.02, 0.4);
+    const r = Math.random();
+
+    const rightEdge = W() + 80;
+
+    if(r < giftChance){
+      const key = Math.random()<0.5 ? "gift1":"gift2";
+      const sz = entitySizeFor("gift", key);
+      const lift = (easy ? 170 : 135) + Math.random()*(easy ? 90 : 130);
+      state.entities.push({ kind:"gift", key, x:rightEdge, y:0, w:sz.w, h:sz.h, lift, taken:false });
+    } else if(r < giftChance + rampChance){
+      const key = "ramp1";
+      const sz = entitySizeFor("ramp", key);
+      state.entities.push({ kind:"ramp", key, x:rightEdge, y:0, w:sz.w, h:sz.h, used:false });
+    } else {
+      if(easy && Math.random() < EASY_OBST_PENALTY){
+        const key = Math.random()<0.5 ? "gift1":"gift2";
+        const sz = entitySizeFor("gift", key);
+        const lift = 165 + Math.random()*85;
+        state.entities.push({ kind:"gift", key, x:rightEdge, y:0, w:sz.w, h:sz.h, lift, taken:false });
+      } else {
+        const key = Math.random()<0.5 ? "obstacle1":"obstacle2";
+        const sz = entitySizeFor("obstacle", key);
+        state.entities.push({ kind:"obstacle", key, x:rightEdge, y:0, w:sz.w, h:sz.h });
+      }
+    }
+
+    const spawnMul = easy ? EASY_SPAWN_MUL : 1;
+    state.nextSpawn = (rand(SPAWN_MIN, SPAWN_MAX) * spawnMul) / (state.speed/BASE_SPEED);
+  }
+
+  function spawnSnow(){
+    const mult = (state.speed/BASE_SPEED);
+    const n = Math.floor((SNOW_SPAWN_RATE*mult)+Math.random());
+    for(let i=0;i<n;i++){
+      if(state.snow.length>=SNOW_MAX) break;
+      state.snow.push({
+        x: W()+Math.random()*40,
+        y: 18+Math.random()*(H()-36),
+        sz: 1+((Math.random()*2)|0),
+        sp: (0.6+Math.random()*2.0)*mult,
+        drift:(Math.random()*1.0-0.5),
+        a:0.35+Math.random()*0.55
+      });
+    }
+  }
+  function updateSnow(){
+    const down = Math.tan(slopeRad())*0.95;
+    for(const f of state.snow){
+      f.x -= (state.speed*(0.9+f.sp))*0.45;
+      f.y += (state.speed*down)*0.055 + f.drift;
+    }
+    state.snow = state.snow.filter(f => f.x>-40 && f.y>-40 && f.y < H()+40);
+  }
+
+  function shrinkBox(b,s){ return { x:b.x+s, y:b.y+s, w:Math.max(1,b.w-2*s), h:Math.max(1,b.h-2*s) }; }
+  function aabb(a,b){ return a.x < b.x+b.w && a.x+a.w>b.x && a.y < b.y+b.h && a.y+a.h>b.y; }
+  function playerHitbox(){ return shrinkBox({x:player.x,y:player.y,w:player.w,h:player.h}, 20); }
+
+  function update(dt){
+    if(wantJump) start();
+
+    if(!state.running || state.dead){
+      wantJump=false;
+      return;
+    }
+
+    state.timeMs += dt;
+
+    const easy = state.timeMs < EASY_MS;
+    const speedMul = easy ? EASY_SPEED_MUL : 1;
+
+    state.speed = clamp(state.speed + SPEED_INC*dt, BASE_SPEED, MAX_SPEED);
+    state.dist += dt*0.02*(state.speed/BASE_SPEED);
+
+    state.slopeDeg = clamp(SLOPE_START_DEG + state.dist*SLOPE_GROW_PER_DIST, SLOPE_START_DEG, SLOPE_MAX_DEG);
+
+    if(player.boostT>0) player.boostT = Math.max(0, player.boostT-dt);
+
+    spawnSnow(); updateSnow();
+
+    if(wantJump && player.onGround){
+      player.vy = JUMP_V;
+      player.onGround=false;
+    }
+    wantJump=false;
+
+    player.vy += GRAVITY;
+    player.y += player.vy;
+
+    const gY = groundAt(player.x);
+    if(player.y+player.h >= gY){
+      player.y = gY-player.h;
+      player.vy=0;
+      player.onGround=true;
+    } else player.onGround=false;
+
+    player.animT += dt;
+    const stepRate = 135 - (state.speed-BASE_SPEED)*5;
+    if(player.onGround && player.animT>stepRate){
+      player.animT=0;
+      player.runFrame=(player.runFrame+1)%2;
+    }
+
+    state.nextSpawn -= state.speed*speedMul;
+    if(state.nextSpawn<=0) spawn();
+
+    const airMul = (player.boostT>0) ? RAMP_AIR_SPEED_MUL : 1;
+    const worldSpeed = state.speed*speedMul*(player.onGround?1:airMul);
+
+    for(const e of state.entities){
+      e.x -= worldSpeed;
+      if(e.kind==="obstacle") e.y = groundAt(e.x)-e.h;
+      else if(e.kind==="ramp") e.y = groundAt(e.x)-e.h+10;
+      else e.y = (groundAt(e.x)-e.h)-e.lift;
+    }
+    state.entities = state.entities.filter(e => e.x+e.w > -260 && !e.taken);
+
+    const pb = playerHitbox();
+    for(const e of state.entities){
+      if(e.kind==="gift"){
+        const eb = shrinkBox({x:e.x,y:e.y,w:e.w,h:e.h}, 14);
+        if(aabb(pb,eb)){ e.taken=true; state.gifts+=1; }
+      } else if(e.kind==="obstacle"){
+        const eb = shrinkBox({x:e.x,y:e.y,w:e.w,h:e.h}, 14);
+        if(aabb(pb,eb)){ gameOver(); break; }
+      } else if(e.kind==="ramp" && !e.used){
+        const eb = shrinkBox({x:e.x,y:e.y,w:e.w,h:e.h}, 12);
+        if(player.onGround && aabb(pb,eb)){
+          e.used=true;
+          player.vy = RAMP_JUMP_V;
+          player.onGround=false;
+          player.boostT = RAMP_BOOST_MS;
+        }
+      }
+    }
+
+    syncHUD();
+  }
+
+  function draw(){
+    const w = W(), h = H();
+    ctx.fillStyle = BG;
+    ctx.fillRect(0,0,w,h);
+
+    // ground
+    ctx.strokeStyle = FG;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, groundAt(0));
+    ctx.lineTo(w, groundAt(w));
+    ctx.stroke();
+
+    // snow behind
+    ctx.fillStyle = FG;
+    for(const f of state.snow){
+      ctx.globalAlpha = f.a;
+      ctx.fillRect(f.x|0, f.y|0, f.sz, f.sz);
+    }
+    ctx.globalAlpha = 1;
+
+    // entities
+    for(const e of state.entities){
+      if(e.kind==="ramp") drawRamp(e);
+      else drawSpriteOrFallback(e.key, e.x,e.y,e.w,e.h,e.kind);
+    }
+
+    drawPlayer();
+
+    if(!state.running && !state.dead){
+      ctx.fillStyle = FG;
+      ctx.font = "16px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("Тапни по экрану или нажми «ПРЫЖОК»", w/2, 40);
+    }
+  }
+
+  function drawSpriteOrFallback(key,x,y,w,h,kind){
+    const rec = IMG[key];
+    if(rec?.ok && rec.img){
+      ctx.drawImage(rec.img, x|0,y|0,w|0,h|0);
+      return;
+    }
+    ctx.fillStyle = FG;
+    if(kind==="player") ctx.fillRect((x+20)|0,(y+20)|0,Math.max(10,(w-40))|0,Math.max(10,(h-40))|0);
+    else if(kind==="obstacle") ctx.fillRect(x|0,y|0,w|0,h|0);
+    else {
+      ctx.strokeStyle = FG; ctx.lineWidth = 4;
+      ctx.strokeRect((x+10)|0,(y+10)|0,(w-20)|0,(h-20)|0);
+    }
+  }
+  function drawRamp(e){
+    if(IMG.ramp1?.ok){
+      ctx.drawImage(IMG.ramp1.img, e.x|0,e.y|0,e.w|0,e.h|0);
+    } else {
+      ctx.fillStyle = FG;
+      ctx.beginPath();
+      ctx.moveTo(e.x,e.y+e.h);
+      ctx.lineTo(e.x+e.w,e.y+e.h);
+      ctx.lineTo(e.x+e.w,e.y+e.h*0.35);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  function drawPlayer(){
+    const key = (!player.onGround) ? "player_jump" : (player.runFrame===0 ? "player_run1":"player_run2");
+    const rad = slopeRad();
+    const cx = player.x + player.w*0.42;
+    const cy = player.y + player.h*0.74;
+    ctx.save();
+    ctx.translate(cx,cy);
+    ctx.rotate(rad*0.55);
+    ctx.translate(-cx,-cy);
+    drawSpriteOrFallback(key, player.x,player.y,player.w,player.h,"player");
+    ctx.restore();
+  }
+
+  function loop(t){
+    const dt = Math.min(40, t-state.last);
+    state.last=t;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ---------- INPUT (mobile-first) ----------
+  function jump(){ wantJump=true; }
+  function restart(){ reset(); start(); }
+
+  // tap anywhere on canvas/stage
+  document.getElementById("stage").addEventListener("pointerdown", (e)=>{
+    e.preventDefault();
+    jump();
+  }, { passive:false });
+
+  jumpBtn.addEventListener("click", (e)=>{ e.preventDefault(); jump(); });
+  restartBtn.addEventListener("click", (e)=>{ e.preventDefault(); restart(); });
+  restartBtn2.addEventListener("click", (e)=>{ e.preventDefault(); overlay.classList.remove("show"); overlay.style.display="none"; restart(); });
+  payBtn.addEventListener("click", ()=> console.log("pay stub"));
+
+  // ---------- HOOK close on tap outside card ----------
+  overlay.addEventListener("pointerdown", (e)=>{
+    if(e.target === overlay){
+      overlay.classList.remove("show");
+      overlay.style.display="none";
+    }
+  });
+
+  // ---------- BOOT ----------
+  resizeCanvas();
+  reset();
+  requestAnimationFrame(loop);
+  loadAllAssets(); // async, не блокирует игру
+})();
+</script>
+</body>
+</html>
